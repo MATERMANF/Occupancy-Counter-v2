@@ -270,57 +270,23 @@ void initSD() {
 }
 
 /*
-*   Writes the stored event data to the flash. Does not clear RAM.
-*   Returns 0 if write was successful.
-*   Returns a positive integer if write was successful, but not all values had room in flash to be written.
+*   Writes the given event data to the RTC RAM and adds timestamp
+*   Blocks until it is written
 */
-int logEvent(bool direction){
+void logEvent(bool direction){
 
     occupancy_event datapoint = {
-        
+        getEpoch(),
         direction
     };
 
     // Wait for permission to edit data
     xSemaphoreTake(semaphore_RTC, portMAX_DELAY);
 
-    tracking_events[data_count++] = 
+    tracking_events[data_count++] = datapoint;
 
     // Release control of RTC data
     xSemaphoreGive(semaphore_RTC);
-}
-
-void logToSD() {
-    if (!sdReady) return;
-
-    setenv("TZ", TZ_INFO, 1);
-    tzset();
-    struct tm t;
-    if (!getLocalTime(&t)) return;
-
-    char filename[20];
-    snprintf(filename, sizeof(filename), "/%04d-%02d-%02d.csv",
-             t.tm_year + 1900, t.tm_mon + 1, t.tm_mday);
-
-    bool newFile = !SD.exists(filename);
-    File f = SD.open(filename, FILE_APPEND);
-    if (!f) {
-        Serial.println("[SD]   Write failed");
-        return;
-    }
-
-    if (newFile)
-        f.println("EpochTimestamp,Occupancy,Entry,Exit,Time");
-
-    unsigned long epoch = getEpoch();
-    char timeStr[20];
-    strftime(timeStr, sizeof(timeStr), "%m/%d/%Y %H:%M:%S", &t);
-
-    f.printf("%lu,%d,%d,%d,%s\n",
-             epoch, tracker.occupancy, tracker.total_entries,
-             tracker.total_exits, timeStr);
-    f.close();
-    Serial.println("[SD]   Row logged");
 }
 
 // ============================================================================
@@ -443,10 +409,6 @@ void checkSleepSchedule() {
             Serial.println("[SLEEP] Baseline saved to flash");
 
         sensor.stopRanging();
-
-#if SD_ENABLED
-        if (sdReady) { SD.end(); Serial.println("[SD]   Unmounted"); }
-#endif
 
         int nowSec  = t.tm_hour * 3600 + t.tm_min * 60 + t.tm_sec;
         int wakeSec = WAKE_HOUR * 3600 + WAKE_MINUTE * 60;
