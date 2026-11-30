@@ -53,8 +53,18 @@ unsigned long lastSDLog       = 0;
 int           reconnectFails  = 0;
 bool          wifiWasUp       = false;
 
-// ── SD card state ───────────────────────────────────────────────────────────
-bool sdReady = false;
+// RTC Ram variables for storing 
+
+struct occupancy_event {
+    uint64_t timestamp;     // utc timestamp of event
+    uint8_t direction;      // boolean, direction of event (where true is entrance and false is exit)
+};
+
+RTC_DATA_ATTR uint16_t data_count = 0;  // How many data points we have in flash right now
+RTC_DATA_ATTR occupancy_event tracking_events[MAX_RECORDED_EVENTS];
+
+SemaphoreHandle_t semaphore_RTC = xSemaphoreCreateMutex();
+
 
 // ── forward declarations ────────────────────────────────────────────────────
 void initSensor();
@@ -259,49 +269,25 @@ void initSD() {
                   SD.cardSize() / (1024 * 1024));
 }
 
-struct occupancy_event {
-    uint64_t timestamp;     // utc timestamp of event
-    uint8_t direction;      // boolean, direction of event (where true is entrance and false is exit)
-    *occupancy_event next;  // pointer to next event in memory
-};
-
-struct occupancy_event head;    // global variable
-
 /*
 *   Writes the stored event data to the flash. Does not clear RAM.
 *   Returns 0 if write was successful.
 *   Returns a positive integer if write was successful, but not all values had room in flash to be written.
 */
-int logToFlash() {
-    #define LOG_FILE_NAME "/data.bin" // (must be 31 characters or less in length)
-    
-    struct occupancy_event* next = *head;
-    int events_written = 0;
+int logEvent(bool direction){
 
-    File f = LittleFS.open(LOG_FILE_NAME, FILE_APPEND);
+    occupancy_event datapoint = {
+        
+        direction
+    };
 
-    // Atomically writes linked list to flash. If we run out of room, we return a positive int of how many events were written to flash.
-    //  the theory is that we can then force a cloud push, remove from memory the events that were written, and then call this again with the remaining data
-    while(next != NULL){
-        size_t flash_remaining = LittleFS.totalBytes() - LittleFS.usedBytes();
-        if(flash_remaining > sizeof(struct occupancy_event) + LFS_MIN_HEADROOM){
-            // Write the occupancy event data to flash, and leave out the pointer
-            int bytes_written = f.write((uint8_t*)&next, sizeof(struct occupancy_event) - sizeof(*occupancy_event));
-            if(bytes_written < sizeof(struct occupancy_event)){
-                //error, not implementing yet because it'd hopefully be rare right now
-                return events_written;
-            }
-            next = next->next;
-        }
-        else{   // No room left in flash to write
-            f.close();
-            return events_written;
-        }
-    }
-    // Write our changes, close file.
-    f.close();
-    Serial.println("[Flash] Data recorded");
-    return 0;
+    // Wait for permission to edit data
+    xSemaphoreTake(semaphore_RTC, portMAX_DELAY);
+
+    tracking_events[data_count++] = 
+
+    // Release control of RTC data
+    xSemaphoreGive(semaphore_RTC);
 }
 
 void logToSD() {

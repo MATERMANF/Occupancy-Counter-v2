@@ -9,15 +9,8 @@
 #define INT_PIN             5
 #define RESET_BUTTON_PIN    3
 
-// ============================================================================
-// SD Card (SPI) — micro SD breakout module
-//   Change these if your wiring differs.
-// ============================================================================
-#define SD_CS_PIN           1
-#define SD_CLK_PIN          18
-#define SD_MOSI_PIN         19
-#define SD_MISO_PIN         20
-#define SD_ENABLED          1     // set to 0 to disable SD logging entirely
+// RTC RAM
+#define MAX_RECORDED_EVENTS 2000    // How many events we are permitted to store in the RTC RAM (cannot exceed RAM size)
 
 // ============================================================================
 // Google Sheets logging
