@@ -25,10 +25,12 @@
 #include <WiFi.h>
 #include <esp_sleep.h>
 #include "time.h"
-#include <ESP_Google_Sheet_Client.h>
-#include <SparkFun_VL53L5CX_Library.h>
+#include <ESP_Google_Sheet_Client.h>    // Manages writing to Google Sheets documents
+#include <SparkFun_VL53L5CX_Library.h>  // Manages interaction to the ToF sensor
 #include <SPI.h>
-#include <SD.h>
+
+#include <FS.h>
+#include <LittleFS.h>                   // Manages flash filesystem
 
 #include "config.h"
 #include "secrets.h"
@@ -61,6 +63,7 @@ bool connectWifi();
 void checkWifi();
 void appendToSheet();
 void logToSD();
+void logToFlash();
 void handleResetButton();
 void printBaseline();
 void checkSleepSchedule();
@@ -91,10 +94,8 @@ void setup() {
     Wire.setClock(I2C_CLOCK_HZ);
     initSensor();
 
-    // ── SD card ──────────────────────────────────────────────────────────────
-#if SD_ENABLED
-    initSD();
-#endif
+    // Initialize LittleFS File System
+    LittleFS.begin(true);
 
     // ── wifi ─────────────────────────────────────────────────────────────────
     connectWifi();
@@ -206,10 +207,15 @@ void loop() {
         if (GSheet.ready()) appendToSheet();
     }
 #if SD_ENABLED
-    if (!tracker.tracking_active && now - lastSDLog >= SD_LOG_INTERVAL_MS) {
-        lastSDLog = now;
-        logToSD();
-    }
+
+    /*  !!! [TO DO] !!!
+    *   Implement logic to write to flash, and when to do that. Unsure if that will be covered by this issue or not.
+    */  
+
+    //if (!tracker.tracking_active && now - lastSDLog >= SD_LOG_INTERVAL_MS) {
+    //    lastSDLog = now;
+    //    logToSD();
+    //}
 #endif
 }
 
@@ -251,6 +257,51 @@ void initSD() {
     sdReady = true;
     Serial.printf("[SD]   Card mounted — %lluMB\n",
                   SD.cardSize() / (1024 * 1024));
+}
+
+struct occupancy_event {
+    uint64_t timestamp;     // utc timestamp of event
+    uint8_t direction;      // boolean, direction of event (where true is entrance and false is exit)
+    *occupancy_event next;  // pointer to next event in memory
+};
+
+struct occupancy_event head;    // global variable
+
+/*
+*   Writes the stored event data to the flash. Does not clear RAM.
+*   Returns 0 if write was successful.
+*   Returns a positive integer if write was successful, but not all values had room in flash to be written.
+*/
+int logToFlash() {
+    #define LOG_FILE_NAME "/data.bin" // (must be 31 characters or less in length)
+    
+    struct occupancy_event* next = *head;
+    int events_written = 0;
+
+    File f = LittleFS.open(LOG_FILE_NAME, FILE_APPEND);
+
+    // Atomically writes linked list to flash. If we run out of room, we return a positive int of how many events were written to flash.
+    //  the theory is that we can then force a cloud push, remove from memory the events that were written, and then call this again with the remaining data
+    while(next != NULL){
+        size_t flash_remaining = LittleFS.totalBytes() - LittleFS.usedBytes();
+        if(flash_remaining > sizeof(struct occupancy_event) + LFS_MIN_HEADROOM){
+            // Write the occupancy event data to flash, and leave out the pointer
+            int bytes_written = f.write((uint8_t*)&next, sizeof(struct occupancy_event) - sizeof(*occupancy_event));
+            if(bytes_written < sizeof(struct occupancy_event)){
+                //error, not implementing yet because it'd hopefully be rare right now
+                return events_written;
+            }
+            next = next->next;
+        }
+        else{   // No room left in flash to write
+            f.close();
+            return events_written;
+        }
+    }
+    // Write our changes, close file.
+    f.close();
+    Serial.println("[Flash] Data recorded");
+    return 0;
 }
 
 void logToSD() {
