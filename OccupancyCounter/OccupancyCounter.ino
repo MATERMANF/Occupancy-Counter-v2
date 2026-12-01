@@ -9,7 +9,6 @@
 //
 // Hardware:  Pololu VL53L5CX carrier → ESP32-C6
 //   VIN→3V3  GND→GND  SDA→GPIO6  SCL→GPIO7  LPn→3V3  INT→GPIO5
-//   SD card: CS→GPIO1  SCK→GPIO18  MOSI→GPIO19  MISO→GPIO20
 //   Reset button: GPIO3 → GND
 //
 // Board:    "ESP32C6 Dev Module"  (esp32 ≥ 3.x)
@@ -53,16 +52,12 @@ unsigned long lastSDLog       = 0;
 int           reconnectFails  = 0;
 bool          wifiWasUp       = false;
 
-// ── SD card state ───────────────────────────────────────────────────────────
-bool sdReady = false;
 
 // ── forward declarations ────────────────────────────────────────────────────
 void initSensor();
-void initSD();
 bool connectWifi();
 void checkWifi();
 void appendToSheet();
-void logToSD();
 void logToFlash();
 void handleResetButton();
 void printBaseline();
@@ -244,21 +239,6 @@ void initSensor() {
     Serial.printf("[INIT] 8x8 @ %d Hz, INT on GPIO%d\n", SENSOR_FREQ_HZ, INT_PIN);
 }
 
-// ============================================================================
-// SD card
-// ============================================================================
-void initSD() {
-    SPI.begin(SD_CLK_PIN, SD_MISO_PIN, SD_MOSI_PIN, SD_CS_PIN);
-    if (!SD.begin(SD_CS_PIN)) {
-        Serial.println("[SD]   Card mount failed — continuing without SD");
-        sdReady = false;
-        return;
-    }
-    sdReady = true;
-    Serial.printf("[SD]   Card mounted — %lluMB\n",
-                  SD.cardSize() / (1024 * 1024));
-}
-
 struct occupancy_event {
     uint64_t timestamp;     // utc timestamp of event
     uint8_t direction;      // boolean, direction of event (where true is entrance and false is exit)
@@ -302,39 +282,6 @@ int logToFlash() {
     f.close();
     Serial.println("[Flash] Data recorded");
     return 0;
-}
-
-void logToSD() {
-    if (!sdReady) return;
-
-    setenv("TZ", TZ_INFO, 1);
-    tzset();
-    struct tm t;
-    if (!getLocalTime(&t)) return;
-
-    char filename[20];
-    snprintf(filename, sizeof(filename), "/%04d-%02d-%02d.csv",
-             t.tm_year + 1900, t.tm_mon + 1, t.tm_mday);
-
-    bool newFile = !SD.exists(filename);
-    File f = SD.open(filename, FILE_APPEND);
-    if (!f) {
-        Serial.println("[SD]   Write failed");
-        return;
-    }
-
-    if (newFile)
-        f.println("EpochTimestamp,Occupancy,Entry,Exit,Time");
-
-    unsigned long epoch = getEpoch();
-    char timeStr[20];
-    strftime(timeStr, sizeof(timeStr), "%m/%d/%Y %H:%M:%S", &t);
-
-    f.printf("%lu,%d,%d,%d,%s\n",
-             epoch, tracker.occupancy, tracker.total_entries,
-             tracker.total_exits, timeStr);
-    f.close();
-    Serial.println("[SD]   Row logged");
 }
 
 // ============================================================================
@@ -458,9 +405,6 @@ void checkSleepSchedule() {
 
         sensor.stopRanging();
 
-#if SD_ENABLED
-        if (sdReady) { SD.end(); Serial.println("[SD]   Unmounted"); }
-#endif
 
         int nowSec  = t.tm_hour * 3600 + t.tm_min * 60 + t.tm_sec;
         int wakeSec = WAKE_HOUR * 3600 + WAKE_MINUTE * 60;
