@@ -54,8 +54,9 @@ int           reconnectFails  = 0;
 bool          wifiWasUp       = false;
 
 // RTC Ram variables for storing 
-
-struct occupancy_event {
+// The packed operator removes padding that aligns the struct to natural memory addresses. This technically adds
+//  latency to access times, but will allow a fair number of additional events in rtc ram
+struct __attribute__((packed)) occupancy_event {
     uint32_t timestamp;     // utc timestamp of event
     uint8_t direction;      // boolean, direction of event (where true is entrance and false is exit)
 };
