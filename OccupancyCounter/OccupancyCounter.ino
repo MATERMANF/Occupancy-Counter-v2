@@ -65,6 +65,7 @@ RTC_DATA_ATTR uint16_t data_count = 0;  // How many data points we have in flash
 RTC_DATA_ATTR occupancy_event tracking_events[MAX_RECORDED_EVENTS];
 
 SemaphoreHandle_t semaphore_RTC = xSemaphoreCreateMutex();
+QueueHandle_t detection_output_queue = NULL;
 
 
 // ── forward declarations ────────────────────────────────────────────────────
@@ -80,6 +81,8 @@ void printBaseline();
 void checkSleepSchedule();
 void enterDeepSleep(int sleepSeconds);
 void tokenStatusCallback(TokenInfo info);
+
+void uploadData();
 
 unsigned long lastSleepCheck = 0;
 
@@ -276,6 +279,19 @@ void initSD() {
 */
 void logEvent(bool direction){
 
+    struct occupancy_event datapoint = {
+        getEpoch(),
+        direction
+    };
+
+    // thread safe queue, acts as middleman between detection logic and RTC storage logic
+    xQueueSend(detection_output_queue, &datapoint, portMAX_DELAY);
+    Serial.printf("Detected an %s\n",direction ? "entry" : "exit");
+    
+}
+
+void flushEventsRTC(){
+
     occupancy_event datapoint = {
         getEpoch(),
         direction
@@ -283,8 +299,13 @@ void logEvent(bool direction){
 
     // Wait for permission to edit data
     xSemaphoreTake(semaphore_RTC, portMAX_DELAY);
+    // Pop data from detection queue and put it into RTC RAM
+    while(!uxQueueMessagesWaiting(detection_output_queue) != 0){
+        struct occupancy_event value; 
+        xQueueReceive(detection_output_queue, &value, portMAX_DELAY)
 
-    tracking_events[data_count++] = datapoint;
+        tracking_events[data_count++] = datapoint;
+    }
 
     // Release control of RTC data
     xSemaphoreGive(semaphore_RTC);
@@ -294,7 +315,6 @@ void logEvent(bool direction){
         /*TO-DO: Request data upload*/
     }
 }
-
 
 
 // ============================================================================
@@ -485,4 +505,52 @@ void tokenStatusCallback(TokenInfo info) {
         GSheet.printf("[AUTH] %s — %s\n",
                       GSheet.getTokenType(info).c_str(),
                       GSheet.getTokenStatus(info).c_str());
+}
+
+/*
+*   This function is responsible for
+*   - Checking if it is connected to WiFi and Google's servers
+*   - Getting data out of RTC Ram, using semaphore/mutex
+*   - Uploading that data
+*/
+void uploadData(){
+
+    // Check that we are good for an upload
+    //checkWifi();
+    //checkGPC();   // idk it'll probably check that google is reachable and we can write to the excel file
+
+    int num_events;
+    struct occupancy_event *local_events = NULL;
+
+    // Wait for permission to edit data
+    xSemaphoreTake(semaphore_RTC, portMAX_DELAY);
+
+    // Copy all data events to RAM to free up RTC for tracking logic
+    num_events = data_count;
+    if(num_events > 0){
+        local_events = (occupancy_event*)malloc(data_count*sizeof(struct occupancy_event));
+        for(int i = 0; i < data_count; i++){
+            local_events[i] = tracking_events[i];
+        }
+        // Reset data_count, marking buffer as empty.
+        // Don't need to actually waste time clearing stale data as long as this is accurate.
+        data_count = 0;
+
+        // Release control of RTC data
+        xSemaphoreGive(semaphore_RTC);
+
+        // Write data to cloud
+        for(int i = 0; i < num_events; i++){
+            // This print statement is our fake test.
+            Serial.printf("[Fake Upload] Event Uploaded: %s @ %lu\n", local_events[i].direction ? "Entry" : "Exited", (unsigned long)local_events[i].timestamp);
+
+            free(local_events);
+        }
+    }
+    else{
+        // No data to write, release control of RTC data
+        xSemaphoreGive(semaphore_RTC);
+    }
+
+    return;
 }
