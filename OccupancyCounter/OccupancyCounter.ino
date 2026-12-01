@@ -56,7 +56,7 @@ bool          wifiWasUp       = false;
 // RTC Ram variables for storing 
 
 struct occupancy_event {
-    uint64_t timestamp;     // utc timestamp of event
+    uint32_t timestamp;     // utc timestamp of event
     uint8_t direction;      // boolean, direction of event (where true is entrance and false is exit)
 };
 
@@ -287,7 +287,14 @@ void logEvent(bool direction){
 
     // Release control of RTC data
     xSemaphoreGive(semaphore_RTC);
+
+    // Request data upload if at 80% or higher capacity used. Weird notation to get around needing floats
+    if(((MAX_RECORDED_EVENTS - data_count)*100)/MAX_RECORDED_EVENTS < 20 ){
+        /*TO-DO: Request data upload*/
+    }
 }
+
+
 
 // ============================================================================
 // WiFi — (WPA2-PSK)
