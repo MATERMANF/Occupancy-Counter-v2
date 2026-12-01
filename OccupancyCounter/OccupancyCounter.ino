@@ -67,6 +67,14 @@ RTC_DATA_ATTR occupancy_event tracking_events[MAX_RECORDED_EVENTS];
 SemaphoreHandle_t semaphore_RTC = xSemaphoreCreateMutex();
 QueueHandle_t detection_output_queue = NULL;
 
+// Semaphore for whether a task is running, used for sleep logic
+SemaphoreHandle_t semaphore_detection_task = xSemaphoreCreateBinary();
+SemaphoreHandle_t semaphore_storage_task = xSemaphoreCreateBinary();
+SemaphoreHandle_t semaphore_upload_task = xSemaphoreCreateBinary();
+
+TaskHandle_T task_detection = NULL;
+TaskHandle_T task_storage = NULL;
+TaskHandle_T task_upload = NULL;
 
 // ── forward declarations ────────────────────────────────────────────────────
 void initSensor();
@@ -94,10 +102,79 @@ unsigned long getEpoch() {
     return now;
 }
 
+// Thread handles running the detection logic
+void detectionTask(void* param){
+    // Create task to move queue to RTC_RAM
+    xTaskCreate(storageTask, "Storage Manager", , );
+    
+    // Detection logic (runs indefinitely, task killed by sleep logic)
+    // Bits to take in info for deletion request
+    uint32_t notify_data = 0;
+
+    while(notify_bits & 1 == 0){
+        // Give some delay so the CPU isn't overloaded by busy waiting
+        delay(500);
+
+        // Attempt to write from queue to RTC ram. Is safe if queue is empty
+        flushEventsRTC()
+
+        // Check if we've been asked to stop
+        xTaskNotifyWait(0x00, ULONG_MAX, &notify_data, 0)
+    }
+
+    // Deletion requested, kill this task
+    vTaskDelete(NULL);
+}
+
+// Thread handles moving data from detection to rtc storage, or flash
+void storageTask(void* param){
+
+    // Bits to take in info for deletion request
+    uint32_t notify_data = 0;
+
+    while(notify_bits & 1 == 0){
+        // Give some delay so the CPU isn't overloaded by busy waiting
+        delay(500);
+
+        // Attempt to write from queue to RTC ram. Is safe if queue is empty
+        flushEventsRTC()
+
+        // Check if we've been asked to stop
+        xTaskNotifyWait(0x00, ULONG_MAX, &notify_data, 0)
+    }
+
+    // Kill this task
+    vTaskDelete(NULL);
+}
+
+// Thread handles uploading stored data
+void uploadTask(void* param){
+    // Attempt a data upload
+    uploadData();
+    // Kill this task
+    vTaskDelete(NULL);
+}
+
+
 // ============================================================================
 // setup
 // ============================================================================
 void setup() {
+    esp_sleep_wakeup_cause_t wakeReason = esp_sleep_get_wakeup_cause();
+
+    if (wakeReason == ESP_SLEEP_WAKEUP_TIMER) {     // System woken by RTC check
+
+    }
+    else if(wakeReason == ESP_SLEEP_WAKEUP_EXT1){   // GPIO wake up check (not configured for actual wake up)
+        if(! ((uint64_t)esp_sleep_get_ext1_wakeup_status() & (1ULL << 0 /*PIR pin*/))){
+            // Wakeup was not caused by PIR
+        }
+            // Wakeup was from PIR, continue
+    }
+    else{       // System initial power on
+
+    }
+
     Serial.begin(115200);
     delay(500);
     Serial.println("\n=== Occupancy Counter VL53L5CX + Sheets ===");
@@ -448,6 +525,16 @@ void checkSleepSchedule() {
 }
 
 void enterDeepSleep(int sleepSeconds) {
+
+    // End detection task, request storage task to end and wait
+    vTaskNotify(task_detection, 1, eSetBits);
+    vTaskNotify(task_storage, 1, eSetBits);
+
+    // Wait for tasks to exit safely before sleeping
+    xSemaphoreTake(semaphore_detection_task, portMAX_DELAY);
+    xSemaphoreTake(semaphore_storage_task, portMAX_DELAY);
+    xSemaphoreTake(semaphore_upload_task, portMAX_DELAY);
+
     // ESP32-C3 can be unreliable with very long deep sleep timers.
     // Cap each sleep to 1 hour; setup() re-checks the clock on wake
     // and sleeps again if still outside the active window.
