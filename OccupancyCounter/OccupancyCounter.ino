@@ -64,7 +64,7 @@ struct __attribute__((packed)) occupancy_event {
 RTC_DATA_ATTR uint16_t data_count = 0;  // How many data points we have in flash right now
 RTC_DATA_ATTR occupancy_event tracking_events[MAX_RECORDED_EVENTS];
 
-SemaphoreHandle_t semaphore_RTC = xSemaphoreCreateMutex();
+SemaphoreHandle_t semaphore_RTC = NULL;
 QueueHandle_t detection_output_queue = NULL;
 
 
@@ -101,6 +101,8 @@ void setup() {
     Serial.begin(115200);
     delay(500);
     Serial.println("\n=== Occupancy Counter VL53L5CX + Sheets ===");
+
+    semaphore_RTC = xSemaphoreCreateMutex();
 
     // ── sensor bus + init ───────────────────────────────────────────────────
     pinMode(RESET_BUTTON_PIN, INPUT_PULLUP);
@@ -292,19 +294,14 @@ void logEvent(bool direction){
 
 void flushEventsRTC(){
 
-    occupancy_event datapoint = {
-        getEpoch(),
-        direction
-    };
-
     // Wait for permission to edit data
     xSemaphoreTake(semaphore_RTC, portMAX_DELAY);
     // Pop data from detection queue and put it into RTC RAM
-    while(!uxQueueMessagesWaiting(detection_output_queue) != 0){
+    while(uxQueueMessagesWaiting(detection_output_queue) != 0 && data_count < MAX_RECORDED_ATTEMPTS){
         struct occupancy_event value; 
         xQueueReceive(detection_output_queue, &value, portMAX_DELAY)
 
-        tracking_events[data_count++] = datapoint;
+        tracking_events[data_count++] = value;
     }
 
     // Release control of RTC data
@@ -543,9 +540,8 @@ void uploadData(){
         for(int i = 0; i < num_events; i++){
             // This print statement is our fake test.
             Serial.printf("[Fake Upload] Event Uploaded: %s @ %lu\n", local_events[i].direction ? "Entry" : "Exited", (unsigned long)local_events[i].timestamp);
-
-            free(local_events);
         }
+        free(local_events);
     }
     else{
         // No data to write, release control of RTC data
