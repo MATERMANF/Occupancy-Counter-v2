@@ -68,9 +68,9 @@ SemaphoreHandle_t semaphore_RTC = NULL;
 QueueHandle_t detection_output_queue = NULL;
 
 // Semaphore for whether a task is running, used for sleep logic
-SemaphoreHandle_t semaphore_detection_task = xSemaphoreCreateBinary();
-SemaphoreHandle_t semaphore_storage_task = xSemaphoreCreateBinary();
-SemaphoreHandle_t semaphore_upload_task = xSemaphoreCreateBinary();
+SemaphoreHandle_t semaphore_detection_task = NULL;
+SemaphoreHandle_t semaphore_storage_task = NULL;
+SemaphoreHandle_t semaphore_upload_task = NULL;
 
 TaskHandle_T task_detection = NULL;
 TaskHandle_T task_storage = NULL;
@@ -180,6 +180,9 @@ void setup() {
     Serial.println("\n=== Occupancy Counter VL53L5CX + Sheets ===");
 
     semaphore_RTC = xSemaphoreCreateMutex();
+    semaphore_detection_task = xSemaphoreCreateBinary();
+    semaphore_storage_task = xSemaphoreCreateBinary();
+    semaphore_upload_task = xSemaphoreCreateBinary();
 
     // ── sensor bus + init ───────────────────────────────────────────────────
     pinMode(RESET_BUTTON_PIN, INPUT_PULLUP);
